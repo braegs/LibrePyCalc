@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<description xmlns="http://openoffice.org/extensions/description/2006"
+             xmlns:d="http://openoffice.org/extensions/description/2006"
+             xmlns:lo="http://libreoffice.org/extensions/description/2011"
+             xmlns:xlink="http://www.w3.org/1999/xlink">
+  <identifier value="org.librepycalc.extension"/>
+  <version value="0.1.0"/>
+  <display-name>
+    <name lang="en">LibrePyCalc</name>
+  </display-name>
+  <publisher>
+    <name lang="en">LibrePyCalc contributors</name>
+  </publisher>
+  <dependencies>
+    <lo:LibreOffice-minimal-version value="7.6" d:name="LibreOffice 7.6"/>
+  </dependencies>
+  <extension-description>
+    <src lang="en" xlink:href="pkg-description/pkg-description.en"/>
+  </extension-description>
+</description>
