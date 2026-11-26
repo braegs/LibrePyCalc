@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Run the LibrePyCalc unit tests.
 
-Headless LibreOffice checks are skipped until a later stage installs the
-extension into a throwaway user profile. See ARCHITECTURE.md.
+Headless LibreOffice checks install the extension into a throwaway profile
+when ``soffice`` is on PATH. A machine without LibreOffice skips that file.
 """
 
 from __future__ import annotations

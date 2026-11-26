@@ -1,3 +1,5 @@
 LibrePyCalc is a LibreOffice Calc extension for running Python in spreadsheet cells.
 
-This 0.1.0 package is a stage 1 placeholder. It installs from the Extension Manager and does not register =PY() yet. The function, membership ledger, and agent commands land in later stages.
+=PY() and =PYTHON() evaluate Python from the standard library. A cell reference can hold a multi-line script, and ranges passed after the script are available as data. A number or string comes back as that value. A list comes back as an array. A failure shows #PY! and a short error message.
+
+The extension does not bundle NumPy, pandas, SciPy, or Matplotlib. It does not process payments.

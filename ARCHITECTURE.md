@@ -327,15 +327,25 @@ Each stage stays as small as stage 1. Do not pull the next stage's work forward.
 
 ### Stage 2 — register `=PY()` and evaluate the standard library
 
-Compile `XPy.idl`, register the component and `CalcAddIn.xcu`, and implement `py` / `python` so `=PY("1 + 1")` returns the number 2. Evaluation may be a one-shot child of LibreOffice's `python`, or an in-process `eval` of a single expression. It does not import NumPy. Errors become cell errors. A headless test installs the `.oxt` into a throwaway profile and reads the cell. No editor, no arrays, no ledger.
+Done. `unoidl-write` compiles `XPy.idl` against both office registries. The `.oxt` registers `CalcAddIn.xcu`, `PyAddIn.py`, and `libpyaddin.so`. `=PY("1 + 1")` is the number 2. A row or column becomes a flat list named `data`; a table stays a list of rows. A scalar stays a scalar. A list is `sequence<sequence<any>>` inside the returned `any`, shown by an array formula on LibreOffice 24.2. A script can live in a cell. A failure is the cell text `#PY!` plus the exception summary. The child is one process per call and does not import `uno`. There is no editor and no ledger.
 
-### Stage 3 — worker, ranges, arrays, multi-line scripts
+Headless run on LibreOffice 24.2.7, worker Python 3.12.3:
 
-The warm worker, `settings.json` `python_path`, and optional imports of NumPy, pandas, Matplotlib, and SciPy. `data` ranges become lists. Nested sequences spill back onto the sheet; verify spill against the installed Calc rather than assuming dynamic arrays. `=PY(A1; ...)` runs a multi-line script stored in A1. Missing libraries return a `python_error` string in the cell.
+- The wizard names are `PY` and `PYTHON`. Calc stores the formula as `ORG.LIBREPYCALC.CALC.PYADDIN.PY`. Typing `=PY()` still calculates.
+- A Python `bool` returned through the Python bridge becomes 0. The native entry returns 1 or 0.
+- Calc drops the text of an add-in exception (`IllegalArgumentException` is Err:502, other exceptions are `#VALUE!`). `#PY!` is therefore the cell string. `ISERROR` does not see it.
+- A void return is `#N/A`, so `None` is an empty string.
+- The formula argument separator followed `;` even with `LANG=en_US.UTF-8`. Tests detect `,` or `;` and assert the computed value.
+- The child is started with `PYTHONPATH` set to the extension `pythonpath` only. `URE_BOOTSTRAP` is not passed through. Each call is a new process; there is no warm worker and `settings.json` is not read.
+- Shipped Python still avoids `match` and runtime `X | Y` unions. The 7.6 floor can move only after an older embedded interpreter is checked.
 
-### Stage 4 — sandbox and plots
+### Stage 3 — NumPy, pandas, SciPy, Matplotlib, plots, Insert Python
 
-The source checks, timeout, temp directory, and macro-security gate from the sandbox section. Matplotlib writes a PNG and the parent anchors it. A formula from a document whose macros are disabled does not run.
+Still ahead: a warm worker, `settings.json` `python_path`, and optional imports of NumPy, pandas, Matplotlib, and SciPy. Missing libraries should come back as a `python_error` in the cell. Verify whether this Calc spills a matrix from a normal formula or still needs an array formula. Plots are images anchored on the sheet, not cell values. `calc.insert_python` writes a formula; it does not open an editor.
+
+### Stage 4 — sandbox
+
+The source checks and the macro-security gate from the sandbox section. The parent already kills the child after 10 seconds. A formula from a document whose macros are disabled does not run. The worker's working directory is still the office process's directory.
 
 ### Stage 5 — export
 
