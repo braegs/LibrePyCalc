@@ -8,6 +8,18 @@ LibrePyCalc is a LibreOffice Calc extension that adds a `=PY()` formula. You wri
 >
 > **Built with Grok.** Agent Mode talks to the xAI Grok API (`grok-4.7` by default, configurable). You bring your own key.
 
+## Who it's for
+
+**Let normal code do the math, and let the AI do the talking.** Number-crunching runs in Python on your own CPU: instant, free, deterministic, and private. AI models do the explaining instead of spending usage on arithmetic they often get wrong.
+
+| | Grok users (online) | Omarchy / offline users |
+| --- | --- | --- |
+| Toolset | Agent Mode with the xAI API (✅ built) | `=PY()` / `=PYTHON()` in cells (✅ built) |
+| Network / key | xAI API, your own key, only the selected range | None |
+| Planned | Agent doorway (local CLI / MCP) so online agents delegate calculations to your machine; `=GROK()` | The same doorway in fully offline mode, so small local models (e.g. Qwen via llama.cpp) hand off math; Omarchy / Arch install note |
+
+Details, a full comparison, and what's tested: [docs/USE-CASES.md](docs/USE-CASES.md).
+
 ## Quick look
 
 ```text
@@ -117,6 +129,7 @@ python3 scripts/run_tests.py
 | 6 | Optional local supporter badges (never gate a feature) | Planned |
 | 7a | **Agent Mode with Grok**: read a range, get a proposal, approve, write (command line) | ✅ First version |
 | 7b | `=GROK()` cell function, a menu entry, and the `execute(json) → json` interface for other agents | Planned |
+| 8 | **Local calculator for agents (CLI / MCP doorway)**: online agents (Grok Bot and others) and offline local models delegate calculations to the local machine; offline mode needs no network or key. Requires the stage 4 sandbox first. | Planned |
 
 The longer-term plan for Agent Mode is one small, documented JSON protocol (`src/librepycalc/core/protocol.py`) that any local or hosted AI agent can use, with no dialogs and loopback-only connections.
 
