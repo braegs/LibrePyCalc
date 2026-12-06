@@ -1,0 +1,29 @@
+name: Bug report
+description: Something doesn't work as documented
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes: {label: What happened?, description: Include the formula or command you ran.}
+    validations: {required: true}
+  - type: textarea
+    id: expected
+    attributes: {label: What did you expect?}
+    validations: {required: true}
+  - type: input
+    id: versions
+    attributes: {label: Versions, placeholder: "LibreOffice 24.2, Python 3.12, Linux (Omarchy / Ubuntu / macOS)"}
+    validations: {required: true}
+  - type: dropdown
+    id: toolset
+    attributes:
+      label: Which toolset?
+      options: ["=PY() / =PYTHON() in cells (offline)", "Agent Mode with Grok (online)", "Build / install", "Other"]
+    validations: {required: true}
+  - type: checkboxes
+    id: secrets
+    attributes:
+      label: Safety
+      options:
+        - label: I removed API keys and personal data from anything I pasted
+          required: true
