@@ -150,6 +150,15 @@ scripts/                 build and test runners
 
 Issues and pull requests are welcome. Please keep each change small and include a test. Do not copy code from GPL projects (py4lo, WriterAgent) into this tree. Read them for ideas, then write your own.
 
+## Contributing and community
+
+- [CONTRIBUTING.md](CONTRIBUTING.md): how to send a change, including **pull requests made with AI agents** (Grok, Grok Build, or local models)
+- [AGENTS.md](AGENTS.md): instructions for coding agents
+- Want to connect your own agent or local AI? Open an **Agent integration proposal** issue.
+- Questions and show-and-tell: [Discussions](https://github.com/braegs/LibrePyCalc/discussions)
+- Support the project: [GitHub Sponsors](https://github.com/sponsors/braegs). It's donation-only, and no feature is ever locked.
+- [Code of Conduct](CODE_OF_CONDUCT.md)
+
 ## License
 
 [MIT](LICENSE). LibreOffice is a trademark of The Document Foundation. This project is not affiliated with or endorsed by The Document Foundation.
