@@ -13,3 +13,9 @@ LibrePyCalc runs Python code from spreadsheet formulas on your computer.
 ## Reporting a problem
 
 Please report security issues privately through GitHub's **Security → Report a vulnerability** form on this repository, not as a public issue.
+
+## Agent Mode (Grok)
+
+- Agent Mode sends the range you select, and your request, to the xAI API using **your own** key. Do not select cells you are not willing to send.
+- The key comes from `XAI_API_KEY` or a file outside the repository. Never commit it. If you ever do, revoke it in the xAI console.
+- Grok's output is validated and shown to you first. Cells are written as plain values (never formulas), and suggested Python is never run.
