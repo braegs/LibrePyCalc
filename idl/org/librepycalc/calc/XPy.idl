@@ -1,0 +1,29 @@
+#ifndef __org_librepycalc_calc_XPy_idl__
+#define __org_librepycalc_calc_XPy_idl__
+
+#include <com/sun/star/uno/XInterface.idl>
+#include <com/sun/star/beans/XPropertySet.idl>
+
+module org { module librepycalc { module calc {
+
+// Calc spreadsheet functions. The XPropertySet argument is the calling
+// document and is supplied by Calc; it is not typed in the formula.
+// `py` is shown as PY. `python` is the same function under another
+// programmatic name so a lowercased name still resolves after an xlsx
+// round trip.
+interface XPy : com::sun::star::uno::XInterface
+{
+    any py(
+        [in] com::sun::star::beans::XPropertySet caller,
+        [in] string code,
+        [in] sequence< any > data );
+
+    any python(
+        [in] com::sun::star::beans::XPropertySet caller,
+        [in] string code,
+        [in] sequence< any > data );
+};
+
+}; }; };
+
+#endif

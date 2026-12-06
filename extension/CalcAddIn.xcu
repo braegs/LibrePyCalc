@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<oor:component-data xmlns:oor="http://openoffice.org/2001/registry"
+                    xmlns:xs="http://www.w3.org/2001/XMLSchema"
+                    oor:name="CalcAddIns"
+                    oor:package="org.openoffice.Office">
+  <node oor:name="AddInInfo">
+    <node oor:name="org.librepycalc.calc.PyAddIn" oor:op="replace">
+      <node oor:name="AddInFunctions">
+        <node oor:name="py" oor:op="replace">
+          <prop oor:name="DisplayName" oor:type="xs:string">
+            <value xml:lang="en">PY</value>
+          </prop>
+          <prop oor:name="Description" oor:type="xs:string">
+            <value xml:lang="en">Run Python and return the result. A failure shows #PY! and the error.</value>
+          </prop>
+          <prop oor:name="Category" oor:type="xs:string">
+            <value>Add-In</value>
+          </prop>
+          <prop oor:name="CompatibilityName" oor:type="xs:string">
+            <value xml:lang="en">PY</value>
+          </prop>
+          <node oor:name="Parameters">
+            <node oor:name="code" oor:op="replace">
+              <prop oor:name="DisplayName" oor:type="xs:string">
+                <value xml:lang="en">Code</value>
+              </prop>
+              <prop oor:name="Description" oor:type="xs:string">
+                <value xml:lang="en">Python expression or multi-line script.</value>
+              </prop>
+            </node>
+            <node oor:name="data" oor:op="replace">
+              <prop oor:name="DisplayName" oor:type="xs:string">
+                <value xml:lang="en">Data</value>
+              </prop>
+              <prop oor:name="Description" oor:type="xs:string">
+                <value xml:lang="en">Optional values and ranges the script reads as data.</value>
+              </prop>
+            </node>
+          </node>
+        </node>
+        <node oor:name="python" oor:op="replace">
+          <prop oor:name="DisplayName" oor:type="xs:string">
+            <value xml:lang="en">PYTHON</value>
+          </prop>
+          <prop oor:name="Description" oor:type="xs:string">
+            <value xml:lang="en">Run Python and return the result. Same function as PY.</value>
+          </prop>
+          <prop oor:name="Category" oor:type="xs:string">
+            <value>Add-In</value>
+          </prop>
+          <prop oor:name="CompatibilityName" oor:type="xs:string">
+            <value xml:lang="en">PYTHON</value>
+          </prop>
+          <node oor:name="Parameters">
+            <node oor:name="code" oor:op="replace">
+              <prop oor:name="DisplayName" oor:type="xs:string">
+                <value xml:lang="en">Code</value>
+              </prop>
+              <prop oor:name="Description" oor:type="xs:string">
+                <value xml:lang="en">Python expression or multi-line script.</value>
+              </prop>
+            </node>
+            <node oor:name="data" oor:op="replace">
+              <prop oor:name="DisplayName" oor:type="xs:string">
+                <value xml:lang="en">Data</value>
+              </prop>
+              <prop oor:name="Description" oor:type="xs:string">
+                <value xml:lang="en">Optional values and ranges the script reads as data.</value>
+              </prop>
+            </node>
+          </node>
+        </node>
+      </node>
+    </node>
+  </node>
+</oor:component-data>

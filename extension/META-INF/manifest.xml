@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE manifest:manifest PUBLIC "-//OpenOffice.org//DTD Manifest 1.0//EN" "Manifest.dtd">
+<manifest:manifest xmlns:manifest="http://openoffice.org/2001/manifest">
+  <!-- scripts/build_oxt.py adds the type library, the Python component, and CalcAddIn.xcu when the SDK is present. -->
+  <manifest:file-entry manifest:media-type="application/vnd.sun.star.package-bundle-description"
+                       manifest:full-path="pkg-description/pkg-description.en"/>
+  <manifest:file-entry manifest:media-type="text/plain"
+                       manifest:full-path="registration/license.txt"/>
+</manifest:manifest>

@@ -1,0 +1,1 @@
+"""Unit tests for LibrePyCalc. Run them with scripts/run_tests.py."""
