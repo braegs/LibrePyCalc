@@ -168,17 +168,7 @@ donations
   confirmed_at           TEXT NOT NULL
 ```
 
-The badge is computed from `donation_total_cents`. It is not a stored column.
-
-| Total (USD) | Badge |
-| --- | --- |
-| under $5 | none |
-| $5.00–$24.99 | Bronze |
-| $25.00–$99.99 | Silver |
-| $100.00–$499.99 | Gold |
-| $500.00 and above | Platinum |
-
-Suggested amounts, when a UI exists, are $5, $10, $25, $50, $100, $250, $500, $1000, plus a custom amount. The list is not a constraint on the ledger.
+The badge is computed from `donation_total_cents`. It is not a stored column. There are four tiers (Bronze, Silver, Gold, Platinum); the thresholds are configuration, not part of the public design, and the badge is cosmetic only.
 
 Joining writes the row immediately with status `unverified`. Nothing in `=PY()`, export, or Agent Mode reads that status to allow or deny the operation. A disabled member is a record the user marked locally. It still does not turn features off. Email is the human-readable key, including for an agent that supplies an address. Stage 6 does not send mail and does not prove the address. Status can move to `active` only through a local action the user takes.
 
@@ -369,3 +359,4 @@ The UNO `execute` method and `librepycalc-agent`, covering every name in `COMMAN
 - The placeholder tests assert that the manifest has no `uno-component` entry. Updating that assertion is part of registering the add-in.
 - Argument separators are locale-dependent. Assert computed values in the headless test.
 - Do not vendor LibrePy, WriterAgent, py4lo, or LibrePythonista. The GPL trees in particular cannot be copied into this MIT tree.
+
