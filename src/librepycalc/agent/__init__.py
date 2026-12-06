@@ -1,6 +1,6 @@
-"""Command-line adapter for Agent Mode.
+"""Agent Mode: let Grok (xAI) read a range and propose changes.
 
-Stage 7 will send the JSON envelope in ``librepycalc.core.protocol`` to a
-UNO service on a LibreOffice process that is already listening. This package
-does not open its own socket and does not show dialogs.
+``python -m librepycalc.agent ask`` reads a range from a running LibreOffice
+(loopback UNO socket only), asks Grok, shows the proposal, and writes only
+after the user approves. Grok's Python is shown, never run. No key, no network.
 """

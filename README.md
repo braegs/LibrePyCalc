@@ -4,7 +4,9 @@
 
 LibrePyCalc is a LibreOffice Calc extension that adds a `=PY()` formula. You write Python in a cell (or point at a cell that holds a script), pass it ranges, and get back a value or a table. Everything runs on your own machine. No account, no server, and no network needed.
 
-> **Status: early (stage 2 of 7).** `=PY()` and `=PYTHON()` work with the Python standard library. NumPy/pandas, the sandbox, export, and Agent Mode are on the roadmap below. Tested on Linux with LibreOffice 24.2.
+> **Status: early (stages 1–2 done, Agent Mode first version in).** `=PY()` and `=PYTHON()` work with the Python standard library, and a first **Agent Mode** lets Grok propose changes to a selected range for you to approve. NumPy/pandas, the sandbox, and export are on the roadmap below. Tested on Linux with LibreOffice 24.2.
+>
+> **Built with Grok.** Agent Mode talks to the xAI Grok API (`grok-4.7` by default, configurable). You bring your own key.
 
 ## Quick look
 
@@ -20,6 +22,49 @@ LibrePyCalc is a LibreOffice Calc extension that adds a `=PY()` formula. You wri
 - A multi-line script returns the value of its last line.
 - `None` is a blank cell. An error shows as `#PY!` plus a short message.
 - The argument separator is `;` or `,`, depending on your Calc locale.
+
+## Agent Mode (Grok)
+
+Select a range, ask a question, and Grok proposes what to write into your sheet. **You see every change before anything is written.**
+
+```bash
+# 1. Start LibreOffice with a local-only UNO port (once per session)
+soffice --calc --accept='socket,host=127.0.0.1,port=2002;urp;'
+
+# 2. From a clone of this repo (needs Python with the `uno` module, e.g. python3-uno)
+cd src
+python3 -m librepycalc.agent ask --range A1:B10 --prompt "Put the total of column B in C1 and explain it"
+python3 -m librepycalc.agent ask --range A1:B10 --prompt "..." --dry-run   # preview only, never writes
+python3 -m librepycalc.agent status                                        # is a key configured?
+```
+
+You will see Grok's explanation, a list like `C1: None -> 42`, and any Python it suggests. Type `y` to write the cells, or anything else to cancel.
+
+### Key setup
+
+Get an API key from the xAI console, then use **one** of:
+
+```bash
+export XAI_API_KEY="your-key"        # simplest
+```
+
+or a file **outside this repo**, `~/.config/librepycalc/grok.json` (or the path in `LIBREPYCALC_CONFIG`):
+
+```json
+{"api_key": "your-key", "model": "grok-4.7", "timeout": 60}
+```
+
+Optional: `XAI_MODEL`, `XAI_BASE_URL` (must be `https://`, or a loopback address for a local server), `XAI_TIMEOUT`. The key is never written to a sheet, log, or error message. **With no key set, nothing is sent anywhere** and you get a plain error.
+
+### What it will and won't do
+
+- Sends **only the range you select** and your request to the xAI API. Nothing else from your document leaves the machine.
+- Cells are written as **plain numbers or text only**. A reply like `=PY("...")` is stored as text, not as a formula, so it cannot run.
+- Python that Grok suggests is **shown for you to read and never run** by Agent Mode.
+- Limits: 500 cells per proposal, a request timeout (60 s default), and a loopback-only connection to LibreOffice.
+- Not yet: a `=GROK()` cell function and a menu entry (see the roadmap). Chat Completions is used because it is the widely compatible format; xAI recommends its newer Responses API, which is a possible future switch.
+
+Tests use a mocked HTTP layer, so no key is needed to run them.
 
 ## How it works
 
@@ -58,7 +103,7 @@ Install: **Tools → Extension Manager → Add…** and pick `dist/LibrePyCalc.o
 python3 scripts/run_tests.py
 ```
 
-28 tests cover the evaluator, the worker process, the agent message format, export filter names, and the package. When `soffice` and the SDK are installed, a smoke test installs the extension into a throwaway profile, runs LibreOffice headless, and checks real cell values. Otherwise that test is skipped.
+54 tests cover the evaluator, the worker process, the agent message format, export filter names, the package, and Agent Mode (with a mocked Grok API). When `soffice` and the SDK are installed, a smoke test installs the extension into a throwaway profile, runs LibreOffice headless, and checks real cell values. Otherwise that test is skipped.
 
 ## Roadmap
 
@@ -70,16 +115,17 @@ python3 scripts/run_tests.py
 | 4 | Sandbox: source checks, macro-security gate, temp-only writes | Planned |
 | 5 | Export to xlsx, csv, ods | Planned |
 | 6 | Optional local supporter badges (never gate a feature) | Planned |
-| 7 | **Agent Mode**: one JSON command interface (`execute(json) → json`) plus a CLI, so an AI agent can read ranges, write cells, insert Python, and export | Planned |
+| 7a | **Agent Mode with Grok**: read a range, get a proposal, approve, write (command line) | ✅ First version |
+| 7b | `=GROK()` cell function, a menu entry, and the `execute(json) → json` interface for other agents | Planned |
 
-Agent Mode is designed so any local or hosted AI agent can drive Calc through one small, documented JSON protocol (`src/librepycalc/core/protocol.py`), with no dialogs and loopback-only connections.
+The longer-term plan for Agent Mode is one small, documented JSON protocol (`src/librepycalc/core/protocol.py`) that any local or hosted AI agent can use, with no dialogs and loopback-only connections.
 
 ## Layout
 
 ```text
 src/librepycalc/core     evaluator and agent message format (no LibreOffice imports)
 src/librepycalc/calc     Calc add-in, range conversion, worker, export filter names
-src/librepycalc/agent    command-line adapter (stage 7)
+src/librepycalc/agent    Agent Mode: Grok client, proposals, approval, command line
 src/librepycalc/writer|impress|draw   reserved for later
 idl/                     the =PY() type definition
 native/                  native return-value bridge
