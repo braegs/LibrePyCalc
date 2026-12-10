@@ -9,7 +9,7 @@ from __future__ import annotations
 import ast
 import math
 import traceback
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 PY_ERROR = "#PY!"
 _MAX_MESSAGE = 200
@@ -56,25 +56,53 @@ def squeeze(value: Any) -> Any:
     return rows
 
 
-def evaluate(code: Any, data: Any) -> Dict[str, Any]:
+def evaluate(
+    code: Any,
+    data: Any,
+    bindings: Optional[Mapping[str, Any]] = None,
+) -> Dict[str, Any]:
     """Run ``code`` with ``data`` bound. User failures return a ``#PY!`` message."""
     try:
         if not isinstance(code, str):
             return _failure("TypeError: code must be a string")
-        value = _execute(code, data)
-        return _normalize(value)
+        return normalize(execute(code, data, bindings))
     except (Exception, SystemExit) as exc:
-        return _failure_from_exception(exc)
+        return report(exc)
 
 
-def _execute(code: str, data: Any) -> Any:
+def execute(
+    code: str,
+    data: Any,
+    bindings: Optional[Mapping[str, Any]] = None,
+) -> Any:
+    """Run ``code``. Exceptions propagate so the worker can explain them.
+
+    ``bindings`` adds helper names such as ``np_array``. A binding called
+    ``data`` is ignored: the formula argument always wins. Each call builds
+    a new namespace, so names from a previous formula are not visible.
+    """
     module, expression = _split(code)
-    namespace = {"data": data}
+    namespace: Dict[str, Any] = {}
+    if bindings:
+        for key, item in bindings.items():
+            if key != "data":
+                namespace[key] = item
+    namespace["data"] = data
     if module is not None:
         exec(compile(module, _SOURCE, "exec"), namespace)
     if expression is None:
         return None
     return eval(compile(expression, _SOURCE, "eval"), namespace)
+
+
+def normalize(value: Any) -> Dict[str, Any]:
+    """Shape a Python value as a Calc scalar or a rectangular array."""
+    return _normalize(value)
+
+
+def report(exc: BaseException) -> Dict[str, Any]:
+    """The ``#PY!`` result for an exception raised by user code."""
+    return _failure_from_exception(exc)
 
 
 def _split(code: str):

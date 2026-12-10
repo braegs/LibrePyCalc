@@ -8,13 +8,14 @@ and it calls the same child interpreter.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Optional
 
 import uno
 import unohelper
 from org.librepycalc.calc import XPy
 
 from librepycalc.calc import client, ranges
+from librepycalc.calc.settings import installation_from_office_user
 from librepycalc.core.evaluate import py_error
 
 
@@ -37,10 +38,37 @@ class PyAddIn(unohelper.Base, XPy):
         try:
             text = "" if code is None else code if isinstance(code, str) else str(code)
             arguments = [ranges.plain(_unwrap(item)) for item in _as_args(data)]
-            result = client.evaluate(text, arguments)
+            result = client.evaluate(
+                text,
+                arguments,
+                user_installation=_user_installation(self.ctx),
+            )
             return _to_calc(result)
         except Exception as exc:
             return py_error("{0}: {1}".format(type(exc).__name__, exc))
+
+
+def _user_installation(ctx: Any) -> Optional[str]:
+    """``$(user)`` as a filesystem path, or None when the profile cannot be resolved.
+
+    The settings file is ``$UserInstallation/user/librepycalc/settings.json``.
+    A failure here falls back to LibreOffice's Python; it does not create the file.
+    """
+    if ctx is None:
+        return None
+    try:
+        factory = ctx.getServiceManager() if hasattr(ctx, "getServiceManager") else ctx.ServiceManager
+        substitution = factory.createInstanceWithContext(
+            "com.sun.star.util.PathSubstitution",
+            ctx,
+        )
+        url = substitution.substituteVariables("$(user)", True)
+        if not url:
+            return None
+        # ``$(user)`` is ``$UserInstallation/user``, not the profile root.
+        return installation_from_office_user(uno.fileUrlToSystemPath(url))
+    except Exception:
+        return None
 
 
 def _as_args(data: Any) -> list:

@@ -4,7 +4,7 @@
 
 LibrePyCalc is a LibreOffice Calc extension that adds a `=PY()` formula. You write Python in a cell (or point at a cell that holds a script), pass it ranges, and get back a value or a table. Everything runs on your own machine. No account, no server, and no network needed.
 
-> **Status: early (stages 1–2 done, Agent Mode first version in).** `=PY()` and `=PYTHON()` work with the Python standard library, and a first **Agent Mode** lets Grok propose changes to a selected range for you to approve. NumPy/pandas, the sandbox, and export are on the roadmap below. Tested on Linux with LibreOffice 24.2.
+> **Status: early (stages 1–2 and 3a done, Agent Mode first version in).** `=PY()` and `=PYTHON()` work with the Python standard library, and with NumPy and pandas when you point `python_path` at a virtualenv. A first **Agent Mode** lets Grok propose changes to a selected range for you to approve. Plots, Insert Python, the sandbox, and export are on the roadmap below. Tested on Linux with LibreOffice 24.2.
 >
 > **Built with Grok.** Agent Mode talks to the xAI Grok API (`grok-4.7` by default, configurable). You bring your own key.
 
@@ -34,6 +34,38 @@ Details, a full comparison, and what's tested: [docs/USE-CASES.md](docs/USE-CASE
 - A multi-line script returns the value of its last line.
 - `None` is a blank cell. An error shows as `#PY!` plus a short message.
 - The argument separator is `;` or `,`, depending on your Calc locale.
+- With NumPy and pandas installed in your virtualenv: `np_array(data)`, `df(data)`, and a returned DataFrame or array. See below.
+
+## NumPy and pandas
+
+The add-in itself never loads NumPy, pandas, SciPy, or Matplotlib. Those libraries run in the worker, from a virtualenv you choose. The standard library needs no virtualenv: `=PY("1 + 1")` works either way.
+
+```bash
+python3 -m venv ~/.venvs/librepycalc
+~/.venvs/librepycalc/bin/python -m pip install numpy pandas
+```
+
+Tell LibrePyCalc which interpreter to use. `python_path` is the `python` file, not the `bin` directory. This writes `$UserInstallation/user/librepycalc/settings.json` and does not run pip. On Linux the profile is usually `~/.config/libreoffice/4` (the directory that contains `user/`). Use the profile LibreOffice is actually running with.
+
+```bash
+cd src
+python3 -m librepycalc.calc.settings \
+  --user-installation "$HOME/.config/libreoffice/4" \
+  --python-path "$HOME/.venvs/librepycalc/bin/python"
+```
+
+The next formula uses that interpreter. You do not have to create the file by hand, and LibrePyCalc does not create it for you.
+
+```text
+=PY("np_array(data).sum()"; A1:A10)     → the sum, once NumPy imports
+=PY("df(data, header=True)"; A1:B10)    → a DataFrame; the first row of the range is the column names
+=PY("no_header(df(data))"; A1:B10)      → values only, no column-name row
+```
+
+- One range is `data`. Several ranges are a list, so use `np_array(data[0])` and `df(data[0])`.
+- A returned DataFrame is a table whose **first row is the column names**. The index is left out. `no_header(frame)` omits that row. A Series comes back as one row of values.
+- `NaN`, pandas `NA` / `NaT`, and `None` are empty cells.
+- If the library is missing, the cell shows a `python_error` that names `python_path` and the command `python -m pip install numpy` (or `pandas`, `scipy`, `matplotlib`). LibrePyCalc does not run that command.
 
 ## Agent Mode (Grok)
 
@@ -81,7 +113,7 @@ Tests use a mocked HTTP layer, so no key is needed to run them.
 ## How it works
 
 - `=PY()` is a real Calc add-in, declared in `idl/org/librepycalc/calc/XPy.idl` and listed in the Function Wizard as `PY` and `PYTHON`.
-- Your code runs in a **separate, short-lived Python process**. It gets the cell values as JSON, has no connection back to LibreOffice, and is stopped after 10 seconds.
+- Your code runs in a **separate Python process**, reused across formulas. Each call still starts with a fresh set of names. The process is stopped and replaced if a call runs longer than 10 seconds, if it dies, or if `python_path` changes. It has no connection back to LibreOffice. If that process cannot be started, the formula runs in a one-shot process instead.
 - A small native library (`native/PyAddIn.cxx`) hands tables back to Calc in the shape Calc expects.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the design and [docs/RESEARCH.md](docs/RESEARCH.md) for prior art (LibrePythonista, py4lo, librepylot, WriterAgent, ScriptForge).
@@ -115,7 +147,7 @@ Install: **Tools → Extension Manager → Add…** and pick `dist/LibrePyCalc.o
 python3 scripts/run_tests.py
 ```
 
-54 tests cover the evaluator, the worker process, the agent message format, export filter names, the package, and Agent Mode (with a mocked Grok API). When `soffice` and the SDK are installed, a smoke test installs the extension into a throwaway profile, runs LibreOffice headless, and checks real cell values. Otherwise that test is skipped.
+81 tests cover the evaluator, settings and interpreter selection, the warm worker, NumPy/pandas conversion, the agent message format, export filter names, the package, and Agent Mode (with a mocked Grok API). NumPy and pandas tests are skipped when those libraries are not installed. When `soffice` and the SDK are installed, a smoke test installs the extension into a throwaway profile, runs LibreOffice headless, and checks real cell values. Otherwise that test, and the compiled-package test, are skipped.
 
 ## Roadmap
 
@@ -123,7 +155,8 @@ python3 scripts/run_tests.py
 | --- | --- | --- |
 | 1 | Research, architecture, package skeleton | ✅ Done |
 | 2 | `=PY()` with the standard library | ✅ Done |
-| 3 | NumPy, pandas, SciPy, Matplotlib (from your own virtualenv), plots, Insert Python | Planned |
+| 3a | Virtualenv `python_path`, warm worker, NumPy and pandas values | ✅ Done |
+| 3b | Matplotlib plots as images, Insert Python | Planned |
 | 4 | Sandbox: source checks, macro-security gate, temp-only writes | Planned |
 | 5 | Export to xlsx, csv, ods | Planned |
 | 6 | Optional local supporter badges (never gate a feature) | Planned |
