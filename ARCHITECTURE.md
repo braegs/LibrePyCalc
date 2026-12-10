@@ -122,9 +122,9 @@ Interpreter choice for the worker:
 1. `python_path` in the user settings file, when it is set. This is the virtualenv interpreter, not the `bin` directory.
 2. Otherwise the LibreOffice `python` binary next to `soffice`. Standard-library scripts run. `import numpy` fails with a message that names the settings key and a `pip install` command. The extension does not run `pip`.
 
-The settings file is `$UserInstallation/user/librepycalc/settings.json`. `UserInstallation` comes from the path substitution `$(user)`. Stage 1 does not create the file.
+The settings file is `$UserInstallation/user/librepycalc/settings.json`. Path substitution `$(user)` is that `user` directory, not the installation root. The extension does not create the file. `python -m librepycalc.calc.settings` is the helper that writes `python_path`; its `--user-installation` argument is the profile root (the parent of `user/`). It does not run pip. A missing file, invalid JSON, a directory, or a path that is not an executable file falls back to LibreOffice's Python.
 
-The worker protocol is a single JSON document on stdin and a single JSON document on stdout per evaluation: the source, the `data` lists, and a timeout. The parent kills the process when the timeout fires. One warm process may be reused. Each call still gets a new globals dict, so a formula cannot depend on a previous cell's variables. A shared session is a later, explicit setting. It is not the default.
+The worker protocol is one JSON object per line on stdin and one JSON object per line on stdout. The object carries the source (`code`) and the `data` lists (`arguments`). The parent enforces the timeout; it is not a field in the document. The parent kills the process when the timeout fires. Stage 3a keeps one warm process and restarts it when it dies, when `python_path` changes, or when a call exceeds the timeout. If that process cannot be started, the call uses a one-shot process. Each call still gets a new globals dict, so a formula cannot depend on a previous cell's variables. A shared session is a later, explicit setting. It is not the default.
 
 Missing optional libraries are a `python_error` (status code 3) naming the import. They are not an install failure. `=PY("1 + 1")` works with the standard library alone.
 
@@ -329,9 +329,19 @@ Headless run on LibreOffice 24.2.7, worker Python 3.12.3:
 - The child is started with `PYTHONPATH` set to the extension `pythonpath` only. `URE_BOOTSTRAP` is not passed through. Each call is a new process; there is no warm worker and `settings.json` is not read.
 - Shipped Python still avoids `match` and runtime `X | Y` unions. The 7.6 floor can move only after an older embedded interpreter is checked.
 
-### Stage 3 — NumPy, pandas, SciPy, Matplotlib, plots, Insert Python
+### Stage 3 — NumPy, pandas, plots, Insert Python
 
-Still ahead: a warm worker, `settings.json` `python_path`, and optional imports of NumPy, pandas, Matplotlib, and SciPy. Missing libraries should come back as a `python_error` in the cell. Verify whether this Calc spills a matrix from a normal formula or still needs an array formula. Plots are images anchored on the sheet, not cell values. `calc.insert_python` writes a formula; it does not open an editor.
+#### Stage 3a — `python_path`, warm worker, NumPy and pandas
+
+Done. The worker reads `$UserInstallation/user/librepycalc/settings.json`. When `python_path` is an executable file, that interpreter runs the formula. Otherwise the worker uses the same default as stage 2 (the native add-in uses `/usr/bin/python3` when that file is executable; the Python client uses `find_python()`). The file is created only by `python -m librepycalc.calc.settings`. That helper does not run pip.
+
+One warm process serves later calls. Each evaluation is one JSON line in (`code`, `arguments`) and one JSON line out. The parent kills the process when a call exceeds 10 seconds, when the process dies, or when `python_path` changes. The next call starts a new process. Each call still has a new namespace. If the warm process cannot be started, that call uses the stage 2 one-shot process.
+
+NumPy arrays and scalar NumPy types, and pandas DataFrames and Series, become Calc values inside the worker. A DataFrame's first row is the column names. The index is not written. `no_header(frame)` omits the names. A Series is one row of values. NaN, pandas NA, NaT, and None are empty cells. `np_array(data)` and `df(data)` build those objects from a range; with several ranges the call is `np_array(data[0])` or `df(data[0])`. `df(data, header=True)` takes column names from the first row of that range. If NumPy, pandas, SciPy, or Matplotlib cannot be imported, the cell is a `python_error` naming the `python_path` key and `python -m pip install <package>`. The add-in process does not import those libraries. `=PY("1 + 1")` still needs only the standard library.
+
+#### Stage 3b — plots and Insert Python
+
+Still ahead: Matplotlib figures anchored on the sheet as images, not cell values, and `calc.insert_python`, which writes a formula and does not open an editor. Verify whether this Calc spills a matrix from a normal formula or still needs an array formula.
 
 ### Stage 4 — sandbox
 

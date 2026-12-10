@@ -241,6 +241,23 @@ class SofficeSmokeTest(unittest.TestCase):
                 self.assertIn("PYTHON", found)
                 self.assertIn("Code", found["PY"])
                 self.assertIn("Data", found["PY"])
+
+            venv = Path.home() / ".venvs" / "librepycalc" / "bin" / "python"
+            if venv.is_file() and os.access(str(venv), os.X_OK):
+                with self.subTest("python_path selects the virtualenv"):
+                    from librepycalc.calc.settings import write_settings
+
+                    write_settings(profile, str(venv))
+                    cell = sheet.getCellByPosition(0, 13)
+                    cell.setFormula('=PY("import sys; sys.executable")')
+                    doc.calculateAll()
+                    shown = cell.getString()
+                    print("worker executable: {0}".format(shown))
+                    self.assertEqual(shown, str(venv), _snap(cell))
+                    pandas = sheet.getCellByPosition(1, 13)
+                    pandas.setFormula('=PY("import pandas; pandas.__name__")')
+                    doc.calculateAll()
+                    self.assertEqual(pandas.getString(), "pandas", _snap(pandas))
         finally:
             failed = sys.exc_info()[0] is not None
             if doc is not None:

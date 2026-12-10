@@ -4,20 +4,30 @@
    back as sequence<any>, and Calc only stores a matrix when the any really
    contains sequence<sequence<any>>. This library builds that any. The user's
    source still runs in the Python worker, which does not import uno.
+
+   One warm worker is reused. Each evaluation is one JSON line in and one
+   JSON line out. The process is replaced when python_path changes, when it
+   dies, or when a call exceeds 10 seconds. If it cannot be started, that
+   call uses the one-shot worker.
 */
 
 #include "sal/config.h"
 
+#include <cctype>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <dlfcn.h>
 #include <stdexcept>
+#include <fcntl.h>
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <spawn.h>
 #include <string>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <utility>
@@ -27,7 +37,9 @@
 #include "com/sun/star/lang/XServiceInfo.hpp"
 #include "com/sun/star/lang/XSingleComponentFactory.hpp"
 #include "com/sun/star/registry/XRegistryKey.hpp"
+#include "com/sun/star/uno/Exception.hpp"
 #include "com/sun/star/uno/XComponentContext.hpp"
+#include "com/sun/star/util/XStringSubstitution.hpp"
 #include "cppuhelper/factory.hxx"
 #include "cppuhelper/implbase2.hxx"
 #include "org/librepycalc/calc/XPy.hpp"
@@ -480,10 +492,190 @@ css::uno::Any jsonToAny(const Json& value, bool scalar) {
     return result;
 }
 
-std::string runWorker(const std::string& request, std::string& error) {
+int hexValue(char ch) {
+    if (ch >= '0' && ch <= '9')
+        return ch - '0';
+    if (ch >= 'a' && ch <= 'f')
+        return ch - 'a' + 10;
+    if (ch >= 'A' && ch <= 'F')
+        return ch - 'A' + 10;
+    return -1;
+}
+
+std::string urlToPath(const std::string& url) {
+    std::string text = url;
+    const std::string prefix = "file://";
+    if (text.compare(0, prefix.size(), prefix) == 0) {
+        text = text.substr(prefix.size());
+        if (text.compare(0, 10, "localhost/") == 0)
+            text = text.substr(9);
+    }
+    std::string out;
+    for (size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '%' && i + 2 < text.size()) {
+            int hi = hexValue(text[i + 1]);
+            int lo = hexValue(text[i + 2]);
+            if (hi >= 0 && lo >= 0) {
+                out.push_back(static_cast<char>(hi * 16 + lo));
+                i += 2;
+                continue;
+            }
+        }
+        out.push_back(text[i]);
+    }
+    return out;
+}
+
+std::string parseJsonString(const std::string& text, size_t& at) {
+    if (at >= text.size() || text[at] != '"')
+        return std::string();
+    ++at;
+    std::string out;
+    while (at < text.size()) {
+        char ch = text[at++];
+        if (ch == '"')
+            return out;
+        if (ch != '\\' || at >= text.size()) {
+            out.push_back(ch);
+            continue;
+        }
+        char esc = text[at++];
+        if (esc == '"' || esc == '\\' || esc == '/')
+            out.push_back(esc);
+        else if (esc == 'n')
+            out.push_back('\n');
+        else if (esc == 't')
+            out.push_back('\t');
+        else
+            out.push_back(esc);
+    }
+    return std::string();
+}
+
+void skipSpace(const std::string& text, size_t& at) {
+    while (at < text.size() && std::isspace(static_cast<unsigned char>(text[at])))
+        ++at;
+}
+
+std::string pythonPathFromSettings(const std::string& json) {
+    const std::string key = "\"python_path\"";
+    size_t from = 0;
+    while (from < json.size()) {
+        size_t at = json.find(key, from);
+        if (at == std::string::npos)
+            return std::string();
+        size_t cursor = at + key.size();
+        skipSpace(json, cursor);
+        if (cursor >= json.size() || json[cursor] != ':') {
+            from = at + key.size();
+            continue;
+        }
+        ++cursor;
+        skipSpace(json, cursor);
+        return parseJsonString(json, cursor);
+    }
+    return std::string();
+}
+
+std::string readFileLimited(const std::string& path, size_t limit) {
+    FILE* file = std::fopen(path.c_str(), "rb");
+    if (!file)
+        return std::string();
+    std::string out;
+    char buf[1024];
+    while (out.size() < limit) {
+        size_t count = std::fread(buf, 1, sizeof(buf), file);
+        if (count == 0)
+            break;
+        out.append(buf, count);
+    }
+    std::fclose(file);
+    if (out.size() >= limit)
+        return std::string();
+    return out;
+}
+
+bool executableFile(const std::string& path) {
+    if (path.empty())
+        return false;
+    struct stat st;
+    if (stat(path.c_str(), &st) != 0)
+        return false;
+    if (!S_ISREG(st.st_mode))
+        return false;
+    return access(path.c_str(), X_OK) == 0;
+}
+
+std::string userInstallationDir(
+    const css::uno::Reference<css::uno::XComponentContext>& context) {
+    // Resolved once. The settings file itself is read on every call so a
+    // change to python_path is picked up without restarting LibreOffice.
+    static std::string cached;
+    if (!cached.empty())
+        return cached;
+    if (!context.is())
+        return std::string();
+    try {
+        css::uno::Reference<css::util::XStringSubstitution> subst(
+            context->getServiceManager()->createInstanceWithContext(
+                rtl::OUString::createFromAscii("com.sun.star.util.PathSubstitution"),
+                context),
+            css::uno::UNO_QUERY);
+        if (!subst.is())
+            return std::string();
+        rtl::OUString url = subst->substituteVariables(
+            rtl::OUString::createFromAscii("$(user)"),
+            true);
+        // $(user) is $UserInstallation/user, not the profile root.
+        std::string path = urlToPath(ouToUtf8(url));
+        if (!path.empty() && path[0] == '/')
+            cached = path;
+        return path;
+    } catch (const css::uno::Exception&) {
+        return std::string();
+    } catch (const std::exception&) {
+        return std::string();
+    }
+}
+
+std::string choosePython(const css::uno::Reference<css::uno::XComponentContext>& context) {
+    std::string root = userInstallationDir(context);
+    if (!root.empty()) {
+        std::string json = readFileLimited(root + "/librepycalc/settings.json", 65536);
+        std::string configured = pythonPathFromSettings(json);
+        if (executableFile(configured))
+            return configured;
+    }
+    return "/usr/bin/python3";
+}
+
+std::vector<std::string> childEnv(const std::string& pythonPath) {
+    std::vector<std::string> envStore;
+    for (char** item = environ; item && *item; ++item) {
+        std::string entry(*item);
+        if (entry.compare(0, 13, "URE_BOOTSTRAP=") == 0)
+            continue;
+        if (entry.compare(0, 4, "UNO_") == 0)
+            continue;
+        if (entry.compare(0, 11, "PYTHONPATH=") == 0)
+            continue;
+        if (entry.compare(0, 14, "PYTHONSTARTUP=") == 0)
+            continue;
+        if (entry.compare(0, 11, "PYTHONHOME=") == 0)
+            continue;
+        envStore.push_back(entry);
+    }
+    envStore.push_back("PYTHONPATH=" + pythonPath);
+    envStore.push_back("PYTHONDONTWRITEBYTECODE=1");
+    envStore.push_back("PYTHONIOENCODING=utf-8");
+    envStore.push_back("PYTHONNOUSERSITE=1");
+    return envStore;
+}
+
+std::string runWorker(const std::string& python, const std::string& request, std::string& error) {
+    error.clear();
     std::string root = libraryDirectory();
     std::string pythonPath = root + "/pythonpath";
-    std::string python = "/usr/bin/python3";
     if (access(python.c_str(), X_OK) != 0) {
         error = "Python interpreter was not found";
         return std::string();
@@ -497,23 +689,7 @@ std::string runWorker(const std::string& request, std::string& error) {
         return std::string();
     }
 
-    std::vector<std::string> envStore;
-    for (char** item = environ; item && *item; ++item) {
-        std::string entry(*item);
-        if (entry.compare(0, 13, "URE_BOOTSTRAP=") == 0)
-            continue;
-        if (entry.compare(0, 9, "UNO_PATH=") == 0 || entry.compare(0, 4, "UNO_") == 0)
-            continue;
-        if (entry.compare(0, 11, "PYTHONPATH=") == 0)
-            continue;
-        if (entry.compare(0, 14, "PYTHONSTARTUP=") == 0)
-            continue;
-        envStore.push_back(entry);
-    }
-    envStore.push_back("PYTHONPATH=" + pythonPath);
-    envStore.push_back("PYTHONDONTWRITEBYTECODE=1");
-    envStore.push_back("PYTHONIOENCODING=utf-8");
-    envStore.push_back("PYTHONNOUSERSITE=1");
+    std::vector<std::string> envStore = childEnv(pythonPath);
     std::vector<char*> envp;
     for (size_t i = 0; i < envStore.size(); ++i)
         envp.push_back(&envStore[i][0]);
@@ -627,10 +803,314 @@ std::string runWorker(const std::string& request, std::string& error) {
     return output;
 }
 
-css::uno::Any evaluateFormula(const rtl::OUString& code, const css::uno::Sequence<css::uno::Any>& data) {
+enum WarmStatus { WARM_OK, WARM_START_FAILED, WARM_FAILED };
+
+struct WarmProc {
+    pid_t pid;
+    int inFd;
+    int outFd;
+    int errFd;
+    std::string python;
+    std::string pending;
+    bool answered;
+
+    WarmProc() : pid(0), inFd(-1), outFd(-1), errFd(-1), answered(false) {}
+};
+
+WarmProc gWarm;
+pthread_mutex_t gWarmLock = PTHREAD_MUTEX_INITIALIZER;
+
+struct Lock {
+    pthread_mutex_t* mutex;
+    explicit Lock(pthread_mutex_t* value) : mutex(value) { pthread_mutex_lock(mutex); }
+    ~Lock() { pthread_mutex_unlock(mutex); }
+};
+
+void closeFd(int& fd) {
+    if (fd >= 0) {
+        close(fd);
+        fd = -1;
+    }
+}
+
+void stopWarm() {
+    if (gWarm.pid > 0) {
+        kill(gWarm.pid, SIGKILL);
+        waitpid(gWarm.pid, 0, 0);
+        gWarm.pid = 0;
+    }
+    closeFd(gWarm.inFd);
+    closeFd(gWarm.outFd);
+    closeFd(gWarm.errFd);
+    gWarm.pending.clear();
+    gWarm.python.clear();
+    gWarm.answered = false;
+}
+
+struct StopWarmAtExit {
+    ~StopWarmAtExit() { stopWarm(); }
+};
+
+StopWarmAtExit gStopWarmAtExit;
+
+long long nowMs() {
+    timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+        return 0;
+    return static_cast<long long>(ts.tv_sec) * 1000LL +
+        static_cast<long long>(ts.tv_nsec / 1000000L);
+}
+
+std::string lastLine(const std::string& text) {
+    std::string current;
+    std::string kept;
+    for (size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '\n' || text[i] == '\r') {
+            if (!current.empty())
+                kept = current;
+            current.clear();
+            continue;
+        }
+        current.push_back(text[i]);
+    }
+    if (!current.empty())
+        kept = current;
+    if (kept.size() > 180)
+        kept.resize(180);
+    return kept.empty() ? std::string("worker exited") : kept;
+}
+
+bool writeAll(int fd, const std::string& data) {
+    void (*previous)(int) = signal(SIGPIPE, SIG_IGN);
+    size_t written = 0;
+    bool ok = true;
+    while (written < data.size()) {
+        ssize_t count = write(fd, data.data() + written, data.size() - written);
+        if (count < 0) {
+            if (errno == EINTR)
+                continue;
+            ok = false;
+            break;
+        }
+        if (count == 0) {
+            ok = false;
+            break;
+        }
+        written += static_cast<size_t>(count);
+    }
+    if (previous != SIG_ERR)
+        signal(SIGPIPE, previous);
+    return ok;
+}
+
+bool openPipe(int fds[2]) {
+    if (pipe2(fds, O_CLOEXEC) != 0) {
+        fds[0] = -1;
+        fds[1] = -1;
+        return false;
+    }
+    return true;
+}
+
+void closePipe(int fds[2]) {
+    if (fds[0] >= 0)
+        close(fds[0]);
+    if (fds[1] >= 0)
+        close(fds[1]);
+    fds[0] = -1;
+    fds[1] = -1;
+}
+
+bool startWarm(const std::string& python, std::string& error) {
+    stopWarm();
+    if (access(python.c_str(), X_OK) != 0) {
+        error = "Python interpreter was not found";
+        return false;
+    }
+    int inputPipe[2] = {-1, -1};
+    int outputPipe[2] = {-1, -1};
+    int errorPipe[2] = {-1, -1};
+    if (!openPipe(inputPipe) || !openPipe(outputPipe) || !openPipe(errorPipe)) {
+        closePipe(inputPipe);
+        closePipe(outputPipe);
+        closePipe(errorPipe);
+        error = "could not start the worker";
+        return false;
+    }
+    std::string pythonPath = libraryDirectory() + "/pythonpath";
+    std::vector<std::string> envStore = childEnv(pythonPath);
+    std::vector<char*> envp;
+    for (size_t i = 0; i < envStore.size(); ++i)
+        envp.push_back(&envStore[i][0]);
+    envp.push_back(0);
+    std::string arg0 = python;
+    std::string arg1 = "-m";
+    std::string arg2 = "librepycalc.calc.worker";
+    char* argv[] = {&arg0[0], &arg1[0], &arg2[0], 0};
+
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_adddup2(&actions, inputPipe[0], STDIN_FILENO);
+    posix_spawn_file_actions_adddup2(&actions, outputPipe[1], STDOUT_FILENO);
+    posix_spawn_file_actions_adddup2(&actions, errorPipe[1], STDERR_FILENO);
+    if (inputPipe[0] > 2)
+        posix_spawn_file_actions_addclose(&actions, inputPipe[0]);
+    if (inputPipe[1] > 2)
+        posix_spawn_file_actions_addclose(&actions, inputPipe[1]);
+    if (outputPipe[0] > 2)
+        posix_spawn_file_actions_addclose(&actions, outputPipe[0]);
+    if (outputPipe[1] > 2)
+        posix_spawn_file_actions_addclose(&actions, outputPipe[1]);
+    if (errorPipe[0] > 2)
+        posix_spawn_file_actions_addclose(&actions, errorPipe[0]);
+    if (errorPipe[1] > 2)
+        posix_spawn_file_actions_addclose(&actions, errorPipe[1]);
+
+    pid_t pid = 0;
+    int spawned = posix_spawn(&pid, python.c_str(), &actions, 0, argv, &envp[0]);
+    posix_spawn_file_actions_destroy(&actions);
+    close(inputPipe[0]);
+    close(outputPipe[1]);
+    close(errorPipe[1]);
+    if (spawned != 0) {
+        close(inputPipe[1]);
+        close(outputPipe[0]);
+        close(errorPipe[0]);
+        error = "could not start the worker";
+        return false;
+    }
+    gWarm.pid = pid;
+    gWarm.inFd = inputPipe[1];
+    gWarm.outFd = outputPipe[0];
+    gWarm.errFd = errorPipe[0];
+    gWarm.python = python;
+    gWarm.pending.clear();
+    gWarm.answered = false;
+    int status = 0;
+    if (waitpid(pid, &status, WNOHANG) == pid) {
+        gWarm.pid = 0;
+        error = "worker exited during start";
+        stopWarm();
+        return false;
+    }
+    return true;
+}
+
+WarmStatus warmTransact(
+    const std::string& python,
+    const std::string& request,
+    std::string& output,
+    std::string& error) {
+    error.clear();
+    output.clear();
+    if (gWarm.pid <= 0 || gWarm.python != python) {
+        if (!startWarm(python, error))
+            return WARM_START_FAILED;
+    } else {
+        int status = 0;
+        pid_t done = waitpid(gWarm.pid, &status, WNOHANG);
+        if (done == gWarm.pid) {
+            gWarm.pid = 0;
+            if (!startWarm(python, error))
+                return WARM_START_FAILED;
+        }
+    }
+    std::string line = request;
+    if (line.empty() || line[line.size() - 1] != '\n')
+        line.push_back('\n');
+    if (!writeAll(gWarm.inFd, line)) {
+        bool first = !gWarm.answered;
+        stopWarm();
+        if (first || !startWarm(python, error) || !writeAll(gWarm.inFd, line)) {
+            error = "worker exited";
+            stopWarm();
+            return WARM_START_FAILED;
+        }
+    }
+    std::string acc = gWarm.pending;
+    std::string errors;
+    long long deadline = nowMs() + TIMEOUT_MS;
+    bool dead = false;
+    while (acc.find('\n') == std::string::npos && acc.size() < MAX_OUTPUT) {
+        long long remain = deadline - nowMs();
+        if (remain <= 0) {
+            stopWarm();
+            error = "TimeoutError: evaluation exceeded 10 seconds";
+            return WARM_FAILED;
+        }
+        int waitMs = remain > 200 ? 200 : static_cast<int>(remain);
+        pollfd fds[2];
+        fds[0].fd = gWarm.outFd;
+        fds[0].events = POLLIN;
+        fds[1].fd = gWarm.errFd;
+        fds[1].events = POLLIN;
+        int ready = poll(fds, 2, waitMs);
+        if (ready < 0) {
+            if (errno == EINTR)
+                continue;
+            break;
+        }
+        if (ready > 0 && (fds[1].revents & (POLLIN | POLLHUP))) {
+            char buf[1024];
+            ssize_t count = read(gWarm.errFd, buf, sizeof(buf));
+            if (count > 0) {
+                errors.append(buf, static_cast<size_t>(count));
+                if (errors.size() > 4096)
+                    errors.erase(0, errors.size() - 4096);
+            }
+        }
+        if (ready > 0 && (fds[0].revents & (POLLIN | POLLHUP))) {
+            char buf[4096];
+            ssize_t count = read(gWarm.outFd, buf, sizeof(buf));
+            if (count > 0)
+                acc.append(buf, static_cast<size_t>(count));
+            else if (count == 0)
+                dead = true;
+        }
+        if (gWarm.pid > 0) {
+            int status = 0;
+            pid_t done = waitpid(gWarm.pid, &status, WNOHANG);
+            if (done == gWarm.pid) {
+                gWarm.pid = 0;
+                dead = true;
+            }
+        }
+        if (dead && acc.find('\n') == std::string::npos)
+            break;
+    }
+    size_t nl = acc.find('\n');
+    if (nl == std::string::npos) {
+        bool first = !gWarm.answered;
+        stopWarm();
+        if (acc.size() >= MAX_OUTPUT) {
+            error = "the result is too large";
+            return WARM_FAILED;
+        }
+        error = lastLine(errors);
+        return first ? WARM_START_FAILED : WARM_FAILED;
+    }
+    output = acc.substr(0, nl);
+    gWarm.pending = acc.substr(nl + 1);
+    gWarm.answered = true;
+    return WARM_OK;
+}
+
+css::uno::Any evaluateFormula(
+    const css::uno::Reference<css::uno::XComponentContext>& context,
+    const rtl::OUString& code,
+    const css::uno::Sequence<css::uno::Any>& data) {
     std::string request = std::string("{\"code\":") + jsonEscape(ouToUtf8(code)) + ",\"arguments\":" + sequenceToJson(data) + "}";
     std::string failure;
-    std::string output = runWorker(request, failure);
+    std::string output;
+    {
+        Lock lock(&gWarmLock);
+        std::string python = choosePython(context);
+        WarmStatus status = warmTransact(python, request, output, failure);
+        if (status == WARM_START_FAILED) {
+            failure.clear();
+            output = runWorker(python, request, failure);
+        }
+    }
     if (!failure.empty())
         return errorAny(failure);
     try {
@@ -660,13 +1140,14 @@ typedef cppu::WeakImplHelper2<org::librepycalc::calc::XPy, css::lang::XServiceIn
 
 class PyAddIn : public AddInBase {
 public:
-    explicit PyAddIn(const css::uno::Reference<css::uno::XComponentContext>&) {}
+    explicit PyAddIn(const css::uno::Reference<css::uno::XComponentContext>& context)
+        : context_(context) {}
 
     virtual css::uno::Any SAL_CALL py(
         const css::uno::Reference<css::beans::XPropertySet>&,
         const rtl::OUString& code,
         const css::uno::Sequence<css::uno::Any>& data) override {
-        return evaluateFormula(code, data);
+        return evaluateFormula(context_, code, data);
     }
 
     virtual css::uno::Any SAL_CALL python(
@@ -689,6 +1170,9 @@ public:
         names[0] = utf8ToOu(SERVICE);
         return names;
     }
+
+private:
+    css::uno::Reference<css::uno::XComponentContext> context_;
 };
 
 css::uno::Reference<css::uno::XInterface> SAL_CALL createInstance(
